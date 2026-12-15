@@ -3,6 +3,11 @@ import math
 import re
 from fastapi import FastAPI, HTTPException
 from WindPy import w
+from fastapi import Request
+from fastapi.responses import JSONResponse
+from fastapi.middleware.cors import CORSMiddleware
+from starlette.middleware.trustedhost import TrustedHostMiddleware
+import importlib.util
 
 FIELDS = 'rt_latest,rt_open,rt_high,rt_low,rt_vol'
 MAX_CODES = 50  # Application limit, not a verified Wind quota.
@@ -21,10 +26,41 @@ async def lifespan(app):
             w.stop()
 
 app = FastAPI(title='Stock Quant API', lifespan=lifespan)
+PAGES_ORIGIN = 'https://xueqing-f.github.io'
+ALLOWED_ORIGINS = {PAGES_ORIGIN, 'http://localhost:5173', 'http://127.0.0.1:5173', 'http://localhost:8000', 'http://127.0.0.1:8000'}
+
+@app.middleware('http')
+async def protect_local_api(request: Request, call_next):
+    origin = request.headers.get('origin')
+    if origin and origin not in ALLOWED_ORIGINS:
+        return JSONResponse({'detail': 'Origin not allowed'}, status_code=403)
+    if request.url.path.startswith('/api/') and request.method != 'OPTIONS':
+        if origin == PAGES_ORIGIN and request.headers.get('x-quant-client') != 'pages-v11':
+            return JSONResponse({'detail': 'Update the web client'}, status_code=403)
+        if request.headers.get('sec-fetch-site') == 'cross-site' and not origin:
+            return JSONResponse({'detail': 'Cross-site request blocked'}, status_code=403)
+    response = await call_next(request)
+    return response
+
+app.add_middleware(CORSMiddleware, allow_origins=list(ALLOWED_ORIGINS), allow_methods=['GET','POST'], allow_headers=['Content-Type','X-Quant-Client'], allow_credentials=False)
+app.add_middleware(TrustedHostMiddleware, allowed_hosts=['localhost','127.0.0.1'])
+
+@app.get('/api/health')
+async def health():
+    return {'status':'running','version':'1.1','wind':bool(w.isconnected()),'akshare_installed':importlib.util.find_spec('akshare') is not None}
+
+@app.get('/api/health/history')
+def history_health():
+    try:
+        rows = history_cached('000001.SZ','daily','',int(time.time()//60))
+        return {'status':'ok','rows':len(rows),'last':rows[-1]['time']}
+    except Exception as exc:
+        raise HTTPException(502, 'AKShare history unavailable: '+str(exc)[:200])
+
 
 @app.get('/')
 async def home():
-    return {'message': 'Stock Quant Platform', 'status': 'running', 'version': '1.0'}
+    return {'message': 'Stock Quant Platform', 'status': 'running', 'version': '1.1'}
 
 def clean(value):
     if isinstance(value, float) and not math.isfinite(value):
