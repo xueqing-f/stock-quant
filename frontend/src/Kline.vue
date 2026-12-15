@@ -41,13 +41,13 @@ function draw(rows){
  chart.setOption({animation:false,legend:{type:'scroll',top:0,textStyle:{color:'#cbd5e1'}},tooltip:{trigger:'axis',axisPointer:{type:'cross'},confine:true},axisPointer:{link:[{xAxisIndex:'all'}]},grid:grids,xAxis:xs,yAxis:ys,dataZoom:[{type:'inside',xAxisIndex:indices,start:Math.max(0,100-100*100/rows.length),end:100},{type:'slider',xAxisIndex:indices,bottom:5,height:20,textStyle:{color:'#91a4bb'}}],series},true)
 }
 watch([main,sub,extra,params,subParams,extraParams],()=>draw(cached))
-async function load(){
+async function load(force=false){
  if(!chart)return
  const id=++seq;controller?.abort();controller=new AbortController();const request=controller
  loading.value=true;error.value='';info.value='';chart.clear();cached=[]
  if(!props.code){loading.value=false;return}
- const timer=setTimeout(()=>request.abort(),45000)
- try{const res=await fetch('/api/history?'+new URLSearchParams({code:props.code,period:period.value==='intraday'?'5':period.value,adjust:period.value==='intraday'?'':adjust.value}),{signal:request.signal});const data=await res.json();if(!res.ok)throw Error(data.detail||res.status);if(id!==seq)return;if(!data.rows?.length)throw Error('历史数据为空');cached=period.value==='intraday'?data.rows.filter(r=>r.time.slice(0,10)===data.rows.at(-1).time.slice(0,10)):data.rows;draw(cached);info.value=`${data.source} · ${data.rows.length} 根K线 · ${data.rows.at(-1).time}（最后一根可能未收盘）`}
+ const timer=setTimeout(()=>request.abort(),60000)
+ try{const res=await fetch('/api/history?'+new URLSearchParams({code:props.code,period:period.value==='intraday'?'5':period.value,adjust:period.value==='intraday'?'':adjust.value,refresh:force===true?'true':'false'}),{signal:request.signal});const data=await res.json();if(!res.ok)throw Error(data.detail||res.status);if(id!==seq)return;if(!data.rows?.length)throw Error('历史数据为空');cached=period.value==='intraday'?data.rows.filter(r=>r.time.slice(0,10)===data.rows.at(-1).time.slice(0,10)):data.rows;draw(cached);info.value=`${data.stale?'离线缓存（非最新） · ':''}${data.source} · ${data.rows.length} 根K线 · ${data.rows.at(-1).time}（最后一根可能未收盘）`}
  catch(e){if(id===seq)error.value=e.name==='AbortError'?'历史行情请求超时':String(e.message)}finally{clearTimeout(timer);if(id===seq)loading.value=false}
 }
 onMounted(()=>{chart=echarts.init(el.value);observer=new ResizeObserver(()=>chart?.resize());observer.observe(el.value);load()})
@@ -56,6 +56,6 @@ onBeforeUnmount(()=>{++seq;controller?.abort();observer?.disconnect();chart?.dis
 </script>
 <template>
 <section class="panel kline"><div class="sectionhead"><h2>{{name}} <small>{{code}}</small> · K线分析</h2><span class="muted">历史行情独立数据源</span></div>
-<div class="controls"><button v-for="[p,label] in periods" :key="p" :class="['period', {chosen:period===p}]" @click="period=p">{{label}}</button><select v-model="adjust"><option value="">不复权</option><option value="qfq">前复权</option><option value="hfq">后复权</option></select><button class="primary" :disabled="loading" @click="load">刷新K线</button></div>
+<div class="controls"><button v-for="[p,label] in periods" :key="p" :class="['period', {chosen:period===p}]" @click="period=p">{{label}}</button><select v-model="adjust"><option value="">不复权</option><option value="qfq">前复权</option><option value="hfq">后复权</option></select><button class="primary" :disabled="loading" @click="load(true)">刷新K线</button></div>
 <div class="controls"><label>主图 <select v-model="main"><option v-for="v in ['MA','EMA','BOLL','NONE']" :key="v">{{v}}</option></select></label><input v-model.lazy="params" placeholder="参数，逗号分隔" style="width:160px"/><label>副图1 <select v-model="sub"><option v-for="v in ['MACD','KDJ','RSI','ATR','NONE']" :key="v">{{v}}</option></select></label><input v-model.lazy="subParams" style="width:100px"/><label>副图2 <select v-model="extra"><option v-for="v in ['MACD','KDJ','RSI','ATR','NONE']" :key="v">{{v}}</option></select></label><input v-model.lazy="extraParams" style="width:100px"/></div><p class="note">分时为最近交易日5分钟收盘价走势，不是逐笔实时分时；参数失效时使用默认值。指标以当前周期计算。</p><p v-if="loading" class="muted">正在获取历史行情…</p><p v-if="error" class="error">{{error}}</p><div ref="el" style="height:850px;width:100%"></div><p class="note">{{info}} · 历史K线与 Wind 实时报价独立展示，不拼接不同复权口径的数据。均线按所选周期计算。</p></section>
 </template>

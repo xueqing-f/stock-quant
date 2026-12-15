@@ -24,7 +24,7 @@ app = FastAPI(title='Stock Quant API', lifespan=lifespan)
 
 @app.get('/')
 async def home():
-    return {'message': 'Stock Quant Platform', 'status': 'running', 'version': '1.0'}
+    return {'message': 'Stock Quant Platform', 'status': 'running', 'version': '2.1'}
 
 def clean(value):
     if isinstance(value, float) and not math.isfinite(value):
@@ -33,7 +33,7 @@ def clean(value):
 
 def fetch_quotes(codes):
     if not w.isconnected():
-        raise HTTPException(503, 'Wind not connected')
+        raise HTTPException(503, 'Wind 尚未连接，请确认 Wind 客户端已登录后刷新。')
     print('Fetching:', ','.join(codes), flush=True)
     try:
         data = w.wsq(','.join(codes), FIELDS)
@@ -73,46 +73,62 @@ from datetime import datetime, timedelta, timezone
 from functools import lru_cache
 import time
 
-@lru_cache(maxsize=128)
-def history_cached(code, period, adjust, bucket):
-    import akshare as ak
-    now = datetime.now(timezone(timedelta(hours=8)))
-    if period in ('daily', 'weekly', 'monthly'):
-        start = now - timedelta(days=1100)
-        df = ak.stock_zh_a_hist(symbol=code[:6], period=period, start_date=start.strftime('%Y%m%d'), end_date=now.strftime('%Y%m%d'), adjust=adjust)
-        date_col = '日期'
-    else:
-        start = now - timedelta(days=30)
-        df = ak.stock_zh_a_hist_min_em(symbol=code[:6], period=period, start_date=start.strftime('%Y-%m-%d 00:00:00'), end_date=now.strftime('%Y-%m-%d %H:%M:%S'), adjust=adjust)
-        date_col = '时间'
-    rows = []
-    for _, r in df.iterrows():
-        try:
-            o,c,h,l = [float(r[k]) for k in ('开盘','收盘','最高','最低')]
-            if not all(math.isfinite(v) and v>0 for v in (o,c,h,l)) or l>min(o,c) or h<max(o,c):
-                continue
-            v = float(r['成交量'])
-            rows.append(dict(time=str(r[date_col]),open=o,close=c,high=h,low=l,volume=v if math.isfinite(v) and v>=0 else None))
-        except (ValueError, TypeError, KeyError):
-            continue
-    rows = sorted({r['time']:r for r in rows}.values(),key=lambda r:r['time'])
-    if not rows:
-        raise ValueError('No valid historical candles returned')
+from datafeed import fetch_history, mode, set_mode, valuation
+from v2 import read_bars, store, chart_read, chart_record, chart_store
+
+def fresh_history(code,period,adjust):
+    rows=fetch_history(code,period,adjust)
+    prev=chart_read(code,period,adjust) or (read_bars(code,adjust) if period=='daily' else [])
+    if prev and (rows[-1]['time']<prev[-1]['time'] or len(rows)<len(prev)*.65):raise ValueError('新行情覆盖明显不足，保留原缓存')
+    chart_store(code,period,adjust,rows)
+    if period=='daily':
+        try:store(code,rows,adjust)
+        except ValueError as exc:print('Cache retained:',str(exc),flush=True)
     return rows
 
-@app.get('/api/history')
-def get_history(code: str, period: str='daily', adjust: str=''):
-    code = code.strip().upper()
-    if not CODE_PATTERN.fullmatch(code) or period not in ('daily','weekly','monthly','5','15','30','60') or adjust not in ('','qfq','hfq'):
-        raise HTTPException(400,'Invalid history parameters')
+@lru_cache(maxsize=128)
+def history_cached(code,period,adjust,bucket):
+    return fresh_history(code,period,adjust)
+
+def get_history_result(code,period,adjust,force=False):
     try:
-        rows = history_cached(code,period,adjust,int(time.time()//60))
-    except ImportError as exc:
-        raise HTTPException(503,'AKShare is not installed in the backend Python environment') from exc
+        if not force:
+            rec=chart_record(code,period,adjust)
+            ttl=300 if period in ('daily','weekly','monthly') else 60
+            if rec and rec['rows'] and 0<=(datetime.now(timezone.utc)-datetime.fromisoformat(rec['updated'])).total_seconds()<ttl:
+                rows=rec['rows'];return rows,False,'近期本地缓存 / '+rows[-1].get('source','历史行情')
+        rows=fresh_history(code,period,adjust) if force else history_cached(code,period,adjust,int(time.time()//60))
+        return rows,False,rows[-1].get('source','历史行情')
     except Exception as exc:
-        print('History error:',repr(exc),flush=True)
-        raise HTTPException(502,'Historical data unavailable: '+str(exc)[:300]) from exc
-    return {'code':code,'period':period,'adjust':adjust,'source':'AKShare / Eastmoney','rows':rows}
+        print('History error:',type(exc).__name__,str(exc)[:180],flush=True)
+        rows=chart_read(code,period,adjust) or (read_bars(code,adjust) if period=='daily' else [])
+        if rows:return rows,True,'本地缓存 / '+rows[-1].get('source','原有历史数据')
+        raise HTTPException(502,'历史行情暂不可用，且没有对应周期及复权方式的缓存。请检查数据管理中的网络模式。') from exc
+
+@app.get('/api/history')
+def get_history(code: str, period: str='daily', adjust: str='', refresh: bool=False):
+    code=code.strip().upper()
+    if not CODE_PATTERN.fullmatch(code) or period not in ('daily','weekly','monthly','5','15','30','60') or adjust not in ('','qfq','hfq'):
+        raise HTTPException(400,'历史行情参数无效')
+    rows,stale,source=get_history_result(code,period,adjust,refresh)
+    return {'code':code,'period':period,'adjust':adjust,'source':source,'stale':stale,'rows':rows}
+
+@app.get('/api/v2/feed')
+def feed():return {'mode':mode()}
+
+@app.post('/api/v2/feed')
+def change_feed(mode_name: str):
+    try:set_mode(mode_name)
+    except ValueError as exc:raise HTTPException(400,str(exc))
+    history_cached.cache_clear()
+    return {'mode':mode()}
+
+@app.get('/api/v2/valuation')
+def single_valuation(code:str):
+    code=code.strip().upper()
+    if not CODE_PATTERN.fullmatch(code):raise HTTPException(400,'证券代码无效')
+    try:return valuation(code)
+    except Exception as exc:raise HTTPException(502,'单股估值暂不可用，可手动输入研究参数。') from exc
 
 from pydantic import BaseModel
 from typing import List
@@ -147,7 +163,7 @@ def valid_rules(rules,relation):
     return [dict(field=r.field,op=r.op,value=r.value) for r in rules]
 
 def daily(code):
-    rows=history_cached(code,'daily','qfq',int(time.time()//300))
+    rows,_,_=get_history_result(code,'daily','qfq')
     # Conservatively exclude current calendar day; no incomplete daily bars in research.
     today=datetime.now(timezone(timedelta(hours=8))).strftime('%Y-%m-%d')
     return [r for r in rows if r['time'][:10]<today]
@@ -170,9 +186,9 @@ def scan(req: Scan):
     codes=valid_codes(req.codes,50);rules=valid_rules(req.rules,req.relation);rows=[];errors=[]
     for c in codes:
         try:
-            h=daily(c); f=factors(h);rows.append({'code':c,'date':h[-1]['time'],**f,'matched':match(f,rules,req.relation),'hits':sum(match(f,[r],'AND') for r in rules)})
+            h=daily(c); f=factors(h);rows.append({'code':c,'date':h[-1]['time'],'source':h[-1].get('source','旧版缓存'),**f,'matched':match(f,rules,req.relation),'hits':sum(match(f,[r],'AND') for r in rules)})
         except Exception as e:errors.append({'code':c,'error':str(e)[:180]})
-    return {'rows':rows,'errors':errors,'source':'AKShare 前复权日线（不含今日）'}
+    return {'rows':rows,'errors':errors,'source':'前复权日线（不含今日，可能使用本地缓存；以数据日期为准）'}
 
 @app.post('/api/backtest')
 def test(req: Test):
@@ -189,3 +205,7 @@ def optimize(req: Portfolio):
     if req.method not in ('equal','inverse','minvar'):raise HTTPException(400,'无效方法')
     try:return portfolio({c:{r['time'][:10]:r['close'] for r in daily(c)} for c in codes},req.method)
     except Exception as e:raise HTTPException(422,str(e)[:250])
+
+# V2 research extensions. Existing quote/history/research routes retained.
+from v2 import install as install_v2
+install_v2(app, lambda code: fresh_history(code,'daily','qfq'), universe)
