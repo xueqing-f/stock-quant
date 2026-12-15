@@ -1,5 +1,4 @@
 <script setup>
-import { apiFetch, apiAddress, setApiAddress, isPages } from './api.js'
 import { computed, ref, onMounted, onUnmounted } from 'vue'
 import Kline from './Kline.vue'
 import Research from './Research.vue'
@@ -69,7 +68,7 @@ async function refresh(force=false){
   loading.value=true;error.value=''
   const timeout=setTimeout(()=>request.abort(),20000)
   try{
-    const res=await apiFetch('/api/quotes?codes='+encodeURIComponent(pool.value.map(s=>s.code).join(',')),{signal:request.signal})
+    const res=await fetch('/api/quotes?codes='+encodeURIComponent(pool.value.map(s=>s.code).join(',')),{signal:request.signal})
     if(!res.ok){const data=await res.json().catch(()=>({}));throw new Error(data.detail||`HTTP ${res.status}`)}
     const data=await res.json()
     if(id!==generation||disposed)return
@@ -81,46 +80,19 @@ async function refresh(force=false){
   finally{clearTimeout(timeout);if(id===generation&&!disposed)loading.value=false}
 }
 function changeInterval(){clearInterval(timer);if(interval.value>0)timer=setInterval(()=>refresh(),interval.value*1000)}
-const connection = ref('未检测'), historyStatus = ref('未检测'), checking = ref(false)
-const address = ref(apiAddress())
-async function checkConnection(testHistory=false){
-  if(checking.value)return
-  checking.value=true
-  try{
-    const r=await apiFetch('/api/health',{signal:AbortSignal.timeout(10000)})
-    if(!r.ok)throw Error('HTTP '+r.status)
-    const d=await r.json()
-    if(d.version!=='1.1')throw Error('后端版本不匹配，请重启 V1.1')
-    connection.value=`后端 ${d.version} 正常 · Wind ${d.wind?'已连接':'未连接'} · AKShare ${d.akshare_installed?'已安装':'未安装'}`
-    if(testHistory){
-      historyStatus.value='检测中…'
-      const h=await apiFetch('/api/health/history',{signal:AbortSignal.timeout(30000)})
-      const v=await h.json()
-      if(!h.ok)throw Error(v.detail||'历史数据请求失败')
-      historyStatus.value=`历史行情正常：${v.rows} 根，最近 ${v.last}`
-    }
-  }catch(e){if(testHistory)historyStatus.value=e.message;else connection.value=e.message}
-  finally{checking.value=false}
-}
-function saveAddress(){try{setApiAddress(address.value);address.value=apiAddress();connection.value='未检测';historyStatus.value='未检测';checkConnection();refresh(true)}catch(e){connection.value=e.message}}
-onMounted(()=>{if(!isPages) {checkConnection();refresh()} })
+onMounted(()=>refresh())
 onUnmounted(()=>{disposed=true;clearInterval(timer);controller?.abort()})
 const columns=[['name','股票名称'],['code','代码'],['latest','最新价'],['change','较开盘'],['open','开盘价'],['high','最高价'],['low','最低价'],['volume','成交量']]
 </script>
 
 <template>
   <div class="shell">
-    <aside><div class="brand">QUANT<span>RESEARCH TERMINAL / V1.1</span></div>
+    <aside><div class="brand">QUANT<span>RESEARCH TERMINAL / V1.0</span></div>
       <nav><button v-for="m in menus" :key="m" :class="{active:page===m}" @click="page=m">{{m}}</button></nav>
       <div class="sidefoot">WIND CLIENT API<br>本地研究工作台</div>
     </aside>
     <main>
       <header><div><div class="eyebrow">MARKET INTELLIGENCE</div><h1>{{page}}</h1><p>股票量化投研平台 · A股</p></div><span class="status" :class="{bad:stale}">{{loading?'请求中':stale?'取数异常':lastUpdate?'请求成功':'未取数'}}</span></header>
-      <section class="panel" style="margin-bottom:14px">
-        <div class="sectionhead"><h2>数据连接</h2><span class="muted">{{isPages?'GitHub Pages · 本机后端':'本地开发模式'}}</span></div>
-        <div class="controls"><input v-model="address" aria-label="API地址" placeholder="留空使用自动地址"><button class="period" @click="saveAddress">保存地址并连接</button><button class="primary" :disabled="checking" @click="checkConnection();refresh()">检测连接 / 获取行情</button><button class="period" :disabled="checking" @click="checkConnection(true)">检测历史数据</button></div>
-        <p class="note">{{connection}} · {{historyStatus}}</p><p v-if="isPages" class="note">请在本机启动 Wind 与 Python；浏览器询问本地网络权限时选择允许。地址仅允许本机回环接口。</p>
-      </section>
       <template v-if="['行情监测','股票池管理'].includes(page)">
         <div class="stats"><div v-for="item in [['监测股票',pool.length,''],['较开盘上涨',stats.up,'up'],['较开盘下跌',stats.down,'down'],['平盘',stats.flat,''],['无法计算',stats.missing,'']]" :key="item[0]"><span>{{item[0]}}</span><strong :class="item[2]">{{item[1]}}</strong></div></div>
         <section class="panel">
@@ -136,7 +108,7 @@ const columns=[['name','股票名称'],['code','代码'],['latest','最新价'],
           <div class="tablewrap"><table><thead><tr><th v-for="[k,label] in columns" :key="k"><button @click="sortBy(k)">{{label}} {{sortKey===k?(descending?'▼':'▲'):'↕'}}</button></th></tr></thead><tbody><tr v-for="r in visible" :key="r.code"><td><button class="stocklink" @click="selected=r.code">{{r.name}}</button></td><td class="muted">{{r.code}}</td><td class="price">{{fmt(r.latest)}}</td><td :class="tone(r.change)">{{pct(r.change)}}</td><td>{{fmt(r.open)}}</td><td>{{fmt(r.high)}}</td><td>{{fmt(r.low)}}</td><td>{{fmt(r.volume,0)}}</td></tr><tr v-if="!visible.length"><td colspan="8" class="muted">暂无符合条件的股票</td></tr></tbody></table></div>
           <p class="note">较开盘 = 最新价 ÷ 开盘价 − 1，非较昨收涨跌幅。缺失值显示为 —，不计入涨跌统计。非交易时段可能返回最近行情；请求成功不代表行情刚刚成交。请根据 Wind 调用额度选择刷新频率。</p>
         </section>
-        <Kline v-if="selectedStock && (!isPages || lastUpdate) && page==='行情监测'" :code="selectedStock.code" :name="selectedStock.name" />
+        <Kline v-if="selectedStock && page==='行情监测'" :code="selectedStock.code" :name="selectedStock.name" />
       </template>
       <Research v-show="page!=='行情监测'" :page="page" :pool="pool" @add="addFromDirectory" />
     </main>

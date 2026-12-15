@@ -1,5 +1,4 @@
 <script setup>
-import { apiFetch } from './api.js'
 import {ref,computed,watch,onMounted,onBeforeUnmount,nextTick} from 'vue'
 import * as echarts from 'echarts'
 const props=defineProps({page:String,pool:Array})
@@ -15,7 +14,7 @@ const filtered= computed(()=>universe.value.filter(r=>(r.code+r.name).toLowerCas
 const visible=computed(()=>scanRows.value.filter(x=>props.page!=='投资机会'||!onlyMatch.value||x.matched).sort((a,b)=>b.hits-a.hits||(b.ret20??-Infinity)-(a.ret20??-Infinity)))
 const fmt=(v,d=2)=>typeof v==='number'&&Number.isFinite(v)?v.toFixed(d):'—'
 const stockName=c=>props.pool.find(x=>x.code===c)?.name||universe.value.find(x=>x.code===c)?.name||c
-async function request(url,body){if(busy.value)return null;busy.value=true;error.value='';controller=new AbortController();const timer=setTimeout(()=>controller.abort(),180000);try{const r=await apiFetch(url,{method:body?'POST':'GET',headers:body?{'Content-Type':'application/json'}:{},body:body?JSON.stringify(body):undefined,signal:controller.signal});const d=await r.json();if(!r.ok)throw Error(typeof d.detail==='string'?d.detail:JSON.stringify(d.detail||r.status));return d}catch(e){error.value=e.name==='AbortError'?'请求取消或超时；后端已开始的取数可能继续执行。':e.message;return null}finally{clearTimeout(timer);busy.value=false}}
+async function request(url,body){if(busy.value)return null;busy.value=true;error.value='';controller=new AbortController();const timer=setTimeout(()=>controller.abort(),180000);try{const r=await fetch(url,{method:body?'POST':'GET',headers:body?{'Content-Type':'application/json'}:{},body:body?JSON.stringify(body):undefined,signal:controller.signal});const d=await r.json();if(!r.ok)throw Error(typeof d.detail==='string'?d.detail:JSON.stringify(d.detail||r.status));return d}catch(e){error.value=e.name==='AbortError'?'请求取消或超时；后端已开始的取数可能继续执行。':e.message;return null}finally{clearTimeout(timer);busy.value=false}}
 async function loadUniverse(){const d=await request('/api/universe');if(d){universe.value=d.rows;source.value=d.source}}
 function payload(){return {rules:rules.value.map(r=>({...r,value:r.value===''||r.value==null?null:Number(r.value)})),relation:relation.value}}
 async function scan(){if(!props.pool.length){error.value='请先添加股票';return}scanRows.value=[];scanErrors.value=[];const d=await request('/api/scan',{codes:props.pool.map(x=>x.code),...payload()});if(d){scanRows.value=d.rows;scanErrors.value=d.errors;source.value=d.source}}

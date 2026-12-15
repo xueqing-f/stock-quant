@@ -1,5 +1,4 @@
 <script setup>
-import { apiFetch } from './api.js'
 import {ref, watch, onMounted, onBeforeUnmount} from 'vue'
 import * as echarts from 'echarts'
 import {ma,ema,rsi,boll,macd,kdj,atr} from './indicators.js'
@@ -48,7 +47,7 @@ async function load(){
  loading.value=true;error.value='';info.value='';chart.clear();cached=[]
  if(!props.code){loading.value=false;return}
  const timer=setTimeout(()=>request.abort(),45000)
- try{const res=await apiFetch('/api/history?'+new URLSearchParams({code:props.code,period:period.value==='intraday'?'5':period.value,adjust:period.value==='intraday'?'':adjust.value}),{signal:request.signal});const data=await res.json();if(!res.ok)throw Error(data.detail||res.status);if(id!==seq)return;if(!data.rows?.length)throw Error('历史数据为空');cached=period.value==='intraday'?data.rows.filter(r=>r.time.slice(0,10)===data.rows.at(-1).time.slice(0,10)):data.rows;draw(cached);info.value=`${data.source} · ${data.rows.length} 根K线 · ${data.rows.at(-1).time}（最后一根可能未收盘）`}
+ try{const res=await fetch('/api/history?'+new URLSearchParams({code:props.code,period:period.value==='intraday'?'5':period.value,adjust:period.value==='intraday'?'':adjust.value}),{signal:request.signal});const data=await res.json();if(!res.ok)throw Error(data.detail||res.status);if(id!==seq)return;if(!data.rows?.length)throw Error('历史数据为空');cached=period.value==='intraday'?data.rows.filter(r=>r.time.slice(0,10)===data.rows.at(-1).time.slice(0,10)):data.rows;draw(cached);info.value=`${data.source} · ${data.rows.length} 根K线 · ${data.rows.at(-1).time}（最后一根可能未收盘）`}
  catch(e){if(id===seq)error.value=e.name==='AbortError'?'历史行情请求超时':String(e.message)}finally{clearTimeout(timer);if(id===seq)loading.value=false}
 }
 onMounted(()=>{chart=echarts.init(el.value);observer=new ResizeObserver(()=>chart?.resize());observer.observe(el.value);load()})
