@@ -1,0 +1,7 @@
+export function ma(a,n){return a.map((v,i)=>i<n-1||a.slice(i-n+1,i+1).some(x=>x==null)?null:a.slice(i-n+1,i+1).reduce((s,x)=>s+x,0)/n)}
+export function ema(a,n){let s=null;return a.map(v=>{if(v==null)return null;s=s===null?v:s+(v-s)*2/(n+1);return s})}
+export function rsi(a,n){let u=0,d=0;return a.map((v,i)=>{if(!i)return null;const ch=v-a[i-1];if(i<=n){u+=Math.max(ch,0);d+=Math.max(-ch,0);if(i<n)return null;u/=n;d/=n}else{u=(u*(n-1)+Math.max(ch,0))/n;d=(d*(n-1)+Math.max(-ch,0))/n}return u+d===0?50:100*u/(u+d)})}
+export function boll(a,n,k){const m=ma(a,n);const sd=m.map((v,i)=>v===null?null:Math.sqrt(a.slice(i-n+1,i+1).reduce((s,x)=>s+(x-v)**2,0)/n));return [m,m.map((v,i)=>v===null?null:v+k*sd[i]),m.map((v,i)=>v===null?null:v-k*sd[i])]}
+export function macd(a,f,s,m){const x=ema(a,f),y=ema(a,s),dif=x.map((v,i)=>v-y[i]),dea=ema(dif,m);return [dif,dea,dif.map((v,i)=>2*(v-dea[i]))]}
+export function kdj(rows,n,p,q){let k=50,d=50;const K=[],D=[],J=[];rows.forEach((r,i)=>{if(i<n-1){K.push(null);D.push(null);J.push(null);return}const w=rows.slice(i-n+1,i+1),h=Math.max(...w.map(x=>x.high)),l=Math.min(...w.map(x=>x.low));const rsv=h===l?50:100*(r.close-l)/(h-l);k=((p-1)*k+rsv)/p;d=((q-1)*d+k)/q;K.push(k);D.push(d);J.push(3*k-2*d)});return [K,D,J]}
+export function atr(rows,n){const tr=rows.map((r,i)=>i?Math.max(r.high-r.low,Math.abs(r.high-rows[i-1].close),Math.abs(r.low-rows[i-1].close)):r.high-r.low);let s=0;return tr.map((v,i)=>{if(i<n){s+=v;if(i===n-1){s/=n;return s}return null}s=(s*(n-1)+v)/n;return s})}

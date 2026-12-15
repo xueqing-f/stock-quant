@@ -1,0 +1,33 @@
+
+# Node.js
+node_modules/
+dist/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# macOS
+.DS_Store
+
+# Sensitive information
+.env
+.env.*
+*.pem
+*.key
+.Wind/
+
+# Local data
+data/
+*.db
+*.sqlite
+*.duckdb
+*.csv
+*.xlsx
+*.log
+
+# Backup
+*backup*/
+*.zip
